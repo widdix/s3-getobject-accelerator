@@ -94,7 +94,7 @@ d.meta((err, metadata) => {
   * `v2AwsSdkCredentials` `<AWS.Credentials>` (optional)
   * `v3AwsSdkCredentials` `S3Client().config.credentials` (optional)
   * `endpointHostname` `<string>` (optional, defaults to ${bucket}.s3.${region}.amazonaws.com or s3.${region}.amazonaws.com if the bucket contains a dot)
-  * `ipv6` `<boolean>` Connect via IPv6: resolves AAAA records instead of A records and uses the S3 dual-stack endpoint ${bucket}.s3.dualstack.${region}.amazonaws.com unless `endpointHostname` is set, which must have an AAAA record (optional, defaults to false)
+  * `dualstack` `<boolean>` Use the S3 dual-stack endpoint ${bucket}.s3.dualstack.${region}.amazonaws.com, which is reachable via IPv4 and IPv6. Ignored if `endpointHostname` is set (optional, defaults to false, [see IPv6](#ipv6))
   * `agent` `<https.Agent>` (optional)
 * Returns:
   * `meta(cb)` `<Function>` Get meta-data before starting the download (downloads the first part and keeps the body in memory until download starts)
@@ -137,6 +137,15 @@ AWS region is fetched in the following order:
 1. `options.region`
 2. Environment variable `AWS_REGION`
 3. IMDSv2
+
+## IPv6
+
+The hostname is resolved to an IPv4 and an IPv6 address (A and AAAA records). Node.js then connects to the first address that works ([Happy Eyeballs](https://nodejs.org/api/net.html#netgetdefaultautoselectfamily)), so no option is needed to choose between IPv4 and IPv6.
+
+* The default S3 endpoint has no AAAA records. Set `dualstack` to `true` if S3 is only reachable via IPv6.
+* The address order follows [`dns.setDefaultResultOrder()`](https://nodejs.org/api/dns.html#dnssetdefaultresultorderorder) or `--dns-result-order`. With `verbatim` (the Node.js default), the IPv6 address is tried first.
+* To force IPv4 or IPv6, pass an agent with the `family` option: `agent: new https.Agent({family: 6})`.
+* IMDSv2 is only available on EC2 and is requested via IPv4 (`169.254.169.254`). If that address is not reachable, pass the region and the credentials via options or environment variables.
 
 ## Considerations
 

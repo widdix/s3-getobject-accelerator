@@ -2,7 +2,7 @@ const {PassThrough} = require('node:stream');
 const {EventEmitter} = require('node:events');
 const {createWriteStream} = require('node:fs');
 const querystring = require('node:querystring');
-const {Resolver} = require('node:dns');
+const dns = require('node:dns');
 const https = require('node:https');
 const http = require('node:http');
 const aws4 = require('aws4');
@@ -92,6 +92,7 @@ const RETRIABLE_ERROR_NAMES = ['RequestTimeoutError', 'ConnectionTimeoutError', 
 const AWS_CREDENTIALS_MAX_AGE_IN_MILLISECONDS = 4*60*1000; // From AWS docs: We make new credentials available at least five minutes before the expiration of the old credentials.
 const DNS_RECORD_MIN_TTL_IN_SECONDS = 5;
 const DNS_RECORD_MAX_TTL_IN_SECONDS = 30;
+const DNS_NO_RECORDS_ERROR_CODES = ['ENODATA', 'ENOTFOUND'];
 const IMDS_TOKEN_TTL_IN_SECONDS = 60*10;
 const IMDS_TOKEN_MAX_AGE_IN_MILLISECONDS = (IMDS_TOKEN_TTL_IN_SECONDS-60)*1000;
 const MAX_RETRY_DELAY_IN_SECONDS = 20;
@@ -102,6 +103,7 @@ let imdsCredentialsCache = undefined;
 let lastRequestNo = 1;
 let lastDownloadNo = 1;
 const dnsCache = new LRUCache({max: 1000, ttl: DNS_RECORD_MAX_TTL_IN_SECONDS*1000});
+const dnsNoRecordsCache = new LRUCache({max: 1000, ttl: DNS_RECORD_MIN_TTL_IN_SECONDS*1000});
 const resolverCache = new LRUCache({max: 100});
 
 exports.clearCache = () => {
@@ -111,6 +113,7 @@ exports.clearCache = () => {
   lastRequestNo = 1;
   lastDownloadNo = 1;
   dnsCache.clear();
+  dnsNoRecordsCache.clear();
   resolverCache.clear();
 };
 
@@ -138,7 +141,7 @@ function fetchResolver(timeoutInMilliseconds) {
   if (timeoutInMilliseconds > 0) {
     resolverOptions.timeout = timeoutInMilliseconds;
   }
-  resolver = new Resolver(resolverOptions);
+  resolver = new dns.Resolver(resolverOptions);
   resolverCache.set(timeoutInMilliseconds, resolver);
   return resolver;
 }
@@ -178,6 +181,63 @@ function calculateStats(numbers) {
   };
 }
 
+function mapDnsRecord(record, now) {
+  return {address: record.address, expiredAt: now+(Math.min(Math.max(record.ttl, DNS_RECORD_MAX_TTL_IN_SECONDS), DNS_RECORD_MIN_TTL_IN_SECONDS)*1000)};
+}
+
+// Resolves one address of the given family. Every call returns the next address from the DNS response to spread requests across IP addresses.
+function resolveFamily(resolver, hostname, family, emitter, traceId, cb) {
+  const now = Date.now();
+  const dnsCacheKey = `${family}:${hostname}`;
+  const cache = dnsCache.get(dnsCacheKey);
+  if (cache !== undefined) {
+    let record;
+    while ((record = cache.shift()) !== undefined) {
+      if (record.expiredAt > now) {
+        emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVED, {traceId, hostname, family, address: record.address, cached: true});
+        return cb(null, {address: record.address, family});
+      }
+    }
+    dnsCache.delete(dnsCacheKey);
+  }
+  const noRecordsErr = dnsNoRecordsCache.get(dnsCacheKey);
+  if (noRecordsErr !== undefined) {
+    return cb(noRecordsErr);
+  }
+
+  emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVING, {traceId, hostname, family});
+  resolver[(family === 6) ? 'resolve6' : 'resolve4'](hostname, {ttl: true}, (err, records) => {
+    if (err) {
+      if (err.code === 'ENODATA') { // the hostname exists, but has no records of this family (e.g., no AAAA records): avoid querying again with every request
+        dnsNoRecordsCache.set(dnsCacheKey, err);
+      }
+      cb(err);
+    } else {
+      if (records.length === 0) {
+        const enotfound = new Error('no records found');
+        enotfound.code = 'ENOTFOUND';
+        cb(enotfound);
+      } else {
+        if (records.length > 1) {
+          dnsCache.set(dnsCacheKey, records.slice(1).map(record => mapDnsRecord(record, now)));
+        }
+        emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVED, {traceId, hostname, family, address: records[0].address, cached: false});
+        cb(null, {address: records[0].address, family});
+      }
+    }
+  });
+}
+
+// Sorts like dns.lookup: ipv4first, ipv6first, or verbatim.
+// verbatim is the order returned by the OS, which we do not know because we query the DNS resolver directly. We put IPv6 first, as getaddrinfo does on a host with a global IPv6 address.
+function sortByResultOrder(records, order) {
+  if (order === undefined) {
+    order = dns.getDefaultResultOrder();
+  }
+  const first = (order === 'ipv4first') ? 4 : 6;
+  records.sort((a, b) => ((a.family === first) ? 0 : 1) - ((b.family === first) ? 0 : 1));
+}
+
 function request(nodemodule, requestOptions, body, timeoutOptions, contextOptions, cb) {
   const resolver = fetchResolver(timeoutOptions.resolveTimeoutInMilliseconds);
   const requestNo = lastRequestNo++;
@@ -189,65 +249,51 @@ function request(nodemodule, requestOptions, body, timeoutOptions, contextOption
   requestOptions.lookup = (hostname, options, cb) => {
     if (typeof options === 'function') {
       cb = options;
-    }
-    if (typeof options === 'number') {
+      options = {};
+    } else if (typeof options === 'number') {
       options = {family: options};
     }
 
-    let family, fn;
-    if (options.family === undefined || options.family === 4 || options.family === 'IPv4') {
-      fn = 'resolve4';
-      family = 4;
+    let families;
+    if (options.family === undefined || options.family === 0) { // any family: resolve both and let the caller (Happy Eyeballs in net.connect) pick
+      families = [4, 6];
+    } else if (options.family === 4 || options.family === 'IPv4') {
+      families = [4];
     } else if (options.family === 6 || options.family === 'IPv6') {
-      fn = 'resolve6';
-      family = 6;
+      families = [6];
     } else {
       return cb(new Error(`unsupported family: ${options.family}`));
     }
 
-    const now = Date.now();
-    const dnsCacheKey = `${family}:${hostname}`;
-    const cache = dnsCache.get(dnsCacheKey);
-    if (cache !== undefined) {
-      let record;
-      while ((record = cache.shift()) !== undefined) {
-        if (record.expiredAt > now) {
-          contextOptions.emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVED, {traceId, hostname, family, address: record.address, cached: true});
-          if (options.all === true) {
-            return cb(null, [{address: record.address, family}]);
-          } else {
-            return cb(null, record.address, family);
-          }
-        }
-      }
-      dnsCache.delete(dnsCacheKey);
-    }
-
-    contextOptions.emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVING, {traceId, hostname, family});
-    resolver[fn](hostname, {ttl: true}, (err, records) => {
+    const results = [];
+    let pending = families.length;
+    const done = () => {
       if (requestOptions.signal !== undefined) {
         requestOptions.signal.removeEventListener('abort', abortListener);
       }
-      if (err) {
+      const err = results.find(result => result.err && !DNS_NO_RECORDS_ERROR_CODES.includes(result.err.code))?.err;
+      const records = results.filter(result => result.record !== undefined).map(result => result.record);
+      if (err !== undefined) {
         cb(err);
+      } else if (records.length === 0) {
+        cb(results[0].err);
       } else {
-        if (records.length === 0) {
-          const enotfound = new Error('no records found');
-          enotfound.code = 'ENOTFOUND';
-          cb(enotfound);
+        sortByResultOrder(records, options.order);
+        if (options.all === true) {
+          cb(null, records);
         } else {
-          const record = {address: records[0].address, expiredAt: now+(Math.min(Math.max(records[0].ttl, DNS_RECORD_MAX_TTL_IN_SECONDS), DNS_RECORD_MIN_TTL_IN_SECONDS)*1000)};
-          if (records.length > 1) {
-            dnsCache.set(dnsCacheKey, records.slice(1).map(record => ({address: record.address, expiredAt: now+(Math.min(Math.max(record.ttl, DNS_RECORD_MAX_TTL_IN_SECONDS), DNS_RECORD_MIN_TTL_IN_SECONDS)*1000)})));
-          }
-          contextOptions.emitter?.emit(EVENT_NAME_REQUEST_NAME_RESOLVED, {traceId, hostname, family, address: record.address, cached: false});
-          if (options.all === true) {
-            cb(null, [{address: record.address, family}]);
-          } else {
-            cb(null, record.address, family);
-          }
+          cb(null, records[0].address, records[0].family);
         }
       }
+    };
+    families.forEach((family, i) => {
+      resolveFamily(resolver, hostname, family, contextOptions.emitter, traceId, (err, record) => {
+        results[i] = {err, record};
+        pending--;
+        if (pending === 0) {
+          done();
+        }
+      });
     });
   };
   if (requestOptions.signal !== undefined) {
@@ -613,9 +659,13 @@ function getAwsCredentials(v2AwsSdkCredentials, v3AwsSdkCredentials, cb) {
   }
 }
 
-function getHostname(region, endpointHostname, ipv6, bucket, cb) {
+function mapDualstackHostname(hostname) { // bucket.s3.eu-west-1.amazonaws.com => bucket.s3.dualstack.eu-west-1.amazonaws.com
+  return hostname.replace(/(^|\.)s3[.-]([a-z0-9-]+)\.amazonaws\.com(\.cn)?$/, '$1s3.dualstack.$2.amazonaws.com$3');
+}
+
+function getHostname(region, endpointHostname, dualstack, bucket, cb) {
   const next = (region) => {
-    const s3 = (ipv6 === true) ? 's3.dualstack' : 's3'; // the dual-stack endpoint resolves to IPv4 and IPv6 addresses, the default endpoint to IPv4 addresses only
+    const s3 = (dualstack === true) ? 's3.dualstack' : 's3'; // the dual-stack endpoint has A and AAAA records, the default endpoint has A records only
     if (bucket.includes('.')) { // virtual-hosted-style is broken for buckets with a dot, fallback to path-style
       cb(null, `${s3}.${region}.amazonaws.com`);
     } else {
@@ -659,7 +709,7 @@ function escapeKey(string) { // source https://github.com/aws/aws-sdk-js/blob/64
 
 function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptions, cb) {
   const {Bucket, Key, VersionId, PartNumber, Range} = params;
-  const {region, v2AwsSdkCredentials, endpointHostname, ipv6, agent, v3AwsSdkCredentials} = s3Options;
+  const {region, v2AwsSdkCredentials, endpointHostname, dualstack, agent, v3AwsSdkCredentials} = s3Options;
   const ac = new AbortController();
   const qs = {};
   const headers = {};
@@ -672,7 +722,7 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
   if (Range !== undefined && Range !== null) {
     headers.Range = Range;
   }
-  getHostname(region, endpointHostname, ipv6, Bucket, (err, hostname) => {
+  getHostname(region, endpointHostname, dualstack, Bucket, (err, hostname) => {
     if (err) {
       cb(err);
     } else {
@@ -694,9 +744,6 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
             signal: ac.signal,
             agent
           }, credentials);
-          if (ipv6 === true) {
-            options.family = 6; // resolve AAAA records instead of A records (see lookup in request)
-          }
           retryrequest(https, options, undefined, retryOptions, timeoutOptions, contextOptions, (err, res, body) => {
             if (err) {
               cb(err);
@@ -729,7 +776,7 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
                         if ((result.Error.Code === 'PermanentRedirect' || result.Error.Code === 'IllegalLocationConstraintException') && res.headers['x-amz-bucket-region']) { // TODO use region in all further parts to avoid running into this error for every part
                           getObject(params, {...s3Options, region: res.headers['x-amz-bucket-region']}, retryOptions, timeoutOptions, contextOptions, cb);
                         } else if (result.Error.Code === 'PermanentRedirect' && result.Error.Endpoint) { // TODO use endpoint in all further parts to avoid running into this error for every part
-                          getObject(params, {...s3Options, endpointHostname: result.Error.Endpoint}, retryOptions, timeoutOptions, contextOptions, cb);
+                          getObject(params, {...s3Options, endpointHostname: (dualstack === true) ? mapDualstackHostname(result.Error.Endpoint) : result.Error.Endpoint}, retryOptions, timeoutOptions, contextOptions, cb);
                         } else {
                           const err = new Error(`${result.Error.Code}: ${result.Error.Message}`);
                           err.statusCode = res.statusCode;
@@ -762,7 +809,7 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
   return ac;
 }
 
-exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, requestTimeoutInMilliseconds, resolveTimeoutInMilliseconds, connectionTimeoutInMilliseconds, readTimeoutInMilliseconds, dataTimeoutInMilliseconds, writeTimeoutInMilliseconds, region, v2AwsSdkCredentials, endpointHostname, ipv6, agent, v3AwsSdkCredentials}) => {
+exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, requestTimeoutInMilliseconds, resolveTimeoutInMilliseconds, connectionTimeoutInMilliseconds, readTimeoutInMilliseconds, dataTimeoutInMilliseconds, writeTimeoutInMilliseconds, region, v2AwsSdkCredentials, endpointHostname, dualstack, agent, v3AwsSdkCredentials}) => {
   if (concurrency < 1) {
     throw new Error('concurrency > 0');
   }
@@ -803,9 +850,9 @@ exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, r
     throw new Error('writeTimeoutInMilliseconds >= 0');
   }
 
-  if (!(ipv6 === undefined || ipv6 === null)) {
-    if (typeof ipv6 !== 'boolean') {
-      throw new Error('invalid ipv6');
+  if (!(dualstack === undefined || dualstack === null)) {
+    if (typeof dualstack !== 'boolean') {
+      throw new Error('invalid dualstack');
     }
   }
 
@@ -821,7 +868,7 @@ exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, r
     }
   }
 
-  const s3Options = {region, v2AwsSdkCredentials, endpointHostname, ipv6, agent, v3AwsSdkCredentials};
+  const s3Options = {region, v2AwsSdkCredentials, endpointHostname, dualstack, agent, v3AwsSdkCredentials};
   const retryOptions = {maxAttempts: 5};
   const timeoutOptions = {requestTimeoutInMilliseconds, resolveTimeoutInMilliseconds, connectionTimeoutInMilliseconds, readTimeoutInMilliseconds, dataTimeoutInMilliseconds, writeTimeoutInMilliseconds};
   const downloadNo = lastDownloadNo++;
