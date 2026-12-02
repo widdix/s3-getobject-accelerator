@@ -1,6 +1,8 @@
 const assert = require('assert');
 const {pipeline} = require('node:stream');
 const http = require('node:http');
+const dns = require('node:dns');
+const {EventEmitter} = require('node:events');
 const fs = require('node:fs');
 const mockfs = require('mock-fs');
 const nock = require('nock');
@@ -139,6 +141,226 @@ describe('index', () => {
         } else {
           done(new Error('fail'));
         }
+      });
+    });
+  });
+  describe('lookup', () => {
+    const resolve4 = dns.Resolver.prototype.resolve4;
+    const resolve6 = dns.Resolver.prototype.resolve6;
+    const defaultResultOrder = dns.getDefaultResultOrder();
+    let queries;
+    function stub(fn, family, errOrRecords) {
+      dns.Resolver.prototype[fn] = function (hostname, options, cb) {
+        assert.deepStrictEqual(options, {ttl: true});
+        queries.push(`${family}:${hostname}`);
+        setImmediate(() => {
+          if (Array.isArray(errOrRecords)) {
+            cb(null, errOrRecords.map(address => ({address, ttl: 60})));
+          } else {
+            const err = new Error(errOrRecords);
+            err.code = errOrRecords;
+            cb(err);
+          }
+        });
+      };
+    }
+    function getLookup(requestOptions = {}, emitter) { // request() passes the lookup function to the node module
+      let lookup;
+      const nodemodule = {
+        request: (options) => {
+          lookup = options.lookup;
+          const req = new EventEmitter();
+          req.end = () => {};
+          return req;
+        }
+      };
+      request(nodemodule, {hostname: 'example.com', ...requestOptions}, null, {}, {emitter}, () => {});
+      return lookup;
+    }
+    beforeEach(() => {
+      clearCache();
+      queries = [];
+    });
+    afterEach(() => {
+      dns.Resolver.prototype.resolve4 = resolve4;
+      dns.Resolver.prototype.resolve6 = resolve6;
+      dns.setDefaultResultOrder(defaultResultOrder);
+    });
+    it('all: both families, IPv6 first if order is verbatim', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      dns.setDefaultResultOrder('verbatim');
+      getLookup()('example.com', {all: true}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '2001:db8::1', family: 6}, {address: '192.0.2.1', family: 4}]);
+        assert.deepStrictEqual(queries, ['4:example.com', '6:example.com']);
+        done();
+      });
+    });
+    it('all: family 0', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      getLookup()('example.com', {all: true, family: 0, order: 'ipv6first'}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '2001:db8::1', family: 6}, {address: '192.0.2.1', family: 4}]);
+        done();
+      });
+    });
+    it('all: order option ipv4first', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      dns.setDefaultResultOrder('ipv6first');
+      getLookup()('example.com', {all: true, order: 'ipv4first'}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '192.0.2.1', family: 4}, {address: '2001:db8::1', family: 6}]);
+        done();
+      });
+    });
+    it('all: default result order ipv4first', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      dns.setDefaultResultOrder('ipv4first');
+      getLookup()('example.com', {all: true}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '192.0.2.1', family: 4}, {address: '2001:db8::1', family: 6}]);
+        done();
+      });
+    });
+    it('all: default result order ipv6first', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      dns.setDefaultResultOrder('ipv6first');
+      getLookup()('example.com', {all: true}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '2001:db8::1', family: 6}, {address: '192.0.2.1', family: 4}]);
+        done();
+      });
+    });
+    it('not all: first address by order', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      getLookup()('example.com', {order: 'ipv4first'}, (err, address, family) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(address, '192.0.2.1');
+        assert.deepStrictEqual(family, 4);
+        done();
+      });
+    });
+    it('without options', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, 'ENODATA');
+      getLookup()('example.com', (err, address, family) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(address, '192.0.2.1');
+        assert.deepStrictEqual(family, 4);
+        done();
+      });
+    });
+    it('no AAAA records: IPv4 only', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, 'ENODATA');
+      getLookup()('example.com', {all: true}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '192.0.2.1', family: 4}]);
+        done();
+      });
+    });
+    it('no A records: IPv6 only', (done) => {
+      stub('resolve4', 4, 'ENOTFOUND');
+      stub('resolve6', 6, ['2001:db8::1']);
+      getLookup()('example.com', {all: true}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '2001:db8::1', family: 6}]);
+        done();
+      });
+    });
+    it('no records at all', (done) => {
+      stub('resolve4', 4, 'ENOTFOUND');
+      stub('resolve6', 6, 'ENOTFOUND');
+      getLookup()('example.com', {all: true}, (err) => {
+        assert.deepStrictEqual(err.code, 'ENOTFOUND');
+        done();
+      });
+    });
+    it('one family fails with another error', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, 'ESERVFAIL');
+      getLookup()('example.com', {all: true}, (err) => {
+        assert.deepStrictEqual(err.code, 'ESERVFAIL');
+        done();
+      });
+    });
+    it('family 4', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      getLookup()('example.com', {all: true, family: 4}, (err, addresses) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses, [{address: '192.0.2.1', family: 4}]);
+        assert.deepStrictEqual(queries, ['4:example.com']);
+        done();
+      });
+    });
+    it('family 6', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, ['2001:db8::1']);
+      getLookup()('example.com', 6, (err, address, family) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(address, '2001:db8::1');
+        assert.deepStrictEqual(family, 6);
+        assert.deepStrictEqual(queries, ['6:example.com']);
+        done();
+      });
+    });
+    it('family 6 without AAAA records', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, 'ENODATA');
+      getLookup()('example.com', {all: true, family: 6}, (err) => {
+        assert.deepStrictEqual(err.code, 'ENODATA');
+        done();
+      });
+    });
+    it('unsupported family', (done) => {
+      getLookup()('example.com', {family: 5}, (err) => {
+        assert.deepStrictEqual(err.message, 'unsupported family: 5');
+        done();
+      });
+    });
+    it('rotates addresses per family and caches missing records', (done) => {
+      stub('resolve4', 4, ['192.0.2.1', '192.0.2.2']);
+      stub('resolve6', 6, ['2001:db8::1', '2001:db8::2']);
+      const emitter = new EventEmitter();
+      const resolved = [];
+      emitter.on('request:name-resolved', ({family, address, cached}) => resolved.push({family, address, cached}));
+      const lookup = getLookup({}, emitter);
+      lookup('example.com', {all: true, order: 'ipv4first'}, (err, addresses1) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(addresses1, [{address: '192.0.2.1', family: 4}, {address: '2001:db8::1', family: 6}]);
+        lookup('example.com', {all: true, order: 'ipv4first'}, (err, addresses2) => {
+          assert.ifError(err);
+          assert.deepStrictEqual(addresses2, [{address: '192.0.2.2', family: 4}, {address: '2001:db8::2', family: 6}]);
+          assert.deepStrictEqual(queries, ['4:example.com', '6:example.com']);
+          assert.deepStrictEqual(resolved, [
+            {family: 4, address: '192.0.2.1', cached: false},
+            {family: 6, address: '2001:db8::1', cached: false},
+            {family: 4, address: '192.0.2.2', cached: true},
+            {family: 6, address: '2001:db8::2', cached: true}
+          ]);
+          done();
+        });
+      });
+    });
+    it('does not query a family without records again', (done) => {
+      stub('resolve4', 4, ['192.0.2.1']);
+      stub('resolve6', 6, 'ENODATA');
+      const lookup = getLookup();
+      lookup('example.com', {all: true}, (err) => {
+        assert.ifError(err);
+        lookup('example.com', {all: true}, (err, addresses) => {
+          assert.ifError(err);
+          assert.deepStrictEqual(addresses, [{address: '192.0.2.1', family: 4}]);
+          assert.deepStrictEqual(queries, ['4:example.com', '6:example.com', '4:example.com']);
+          done();
+        });
       });
     });
   });
@@ -744,6 +966,41 @@ describe('index', () => {
                   }
                 );
               });
+              it('PermanentRedirect with dualstack', (done) => {
+                const bytes = 1000000;
+                nock('https://bucket.s3.dualstack.eu-west-1.amazonaws.com', {
+                  reqheaders: {
+                    'x-amz-content-sha256': /.*/,
+                    'x-amz-date': /.*/,
+                    authorization: /.*/
+                  }
+                })
+                  .get('/key')
+                  .query({
+                    versionId: 'version',
+                    partNumber: '1'
+                  })
+                  .reply(301, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>PermanentRedirect</Code><Message>The bucket you are attempting to access must be addressed using the specified endpoint. Please send all future requests to this endpoint.</Message><Endpoint>bucket.s3.eu-central-1.amazonaws.com</Endpoint><Bucket>bucket</Bucket><RequestId>S5XB48D3GN8PFEHB</RequestId><HostId>Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=</HostId></Error>', {'x-amz-request-id': 'S5XB48D3GN8PFEHB', 'x-amz-id-2': 'Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:13:52 GMT', 'Server': 'AmazonS3'});
+                nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.eu-central-1.amazonaws.com');
+                mockfs({
+                  '/tmp': {
+                  }
+                });
+                pipeline(
+                  download({bucket: 'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
+                  fs.createWriteStream('/tmp/test'),
+                  (err) => {
+                    if (err) {
+                      done(err);
+                    } else {
+                      assert.ok(nock.isDone());
+                      const {size} = fs.statSync('/tmp/test');
+                      assert.deepStrictEqual(size, bytes);
+                      done();
+                    }
+                  }
+                );
+              });
               it('download error', (done) => {
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
@@ -857,6 +1114,97 @@ describe('index', () => {
                   }
                 }
               );
+            });
+            it('dualstack', (done) => {
+              const bytes = 1000000;
+              nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.eu-west-1.amazonaws.com');
+              mockfs({
+                '/tmp': {
+                }
+              });
+              pipeline(
+                download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
+                fs.createWriteStream('/tmp/test'),
+                (err) => {
+                  if (err) {
+                    done(err);
+                  } else {
+                    assert.ok(nock.isDone());
+                    const {size} = fs.statSync('/tmp/test');
+                    assert.deepStrictEqual(size, bytes);
+                    done();
+                  }
+                }
+              );
+            });
+            it('dualstack with region', (done) => {
+              const bytes = 1000000;
+              nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.us-west-2.amazonaws.com');
+              mockfs({
+                '/tmp': {
+                }
+              });
+              pipeline(
+                download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true, region: 'us-west-2'}).readStream(),
+                fs.createWriteStream('/tmp/test'),
+                (err) => {
+                  if (err) {
+                    done(err);
+                  } else {
+                    assert.ok(nock.isDone());
+                    const {size} = fs.statSync('/tmp/test');
+                    assert.deepStrictEqual(size, bytes);
+                    done();
+                  }
+                }
+              );
+            });
+            it('dualstack path style fallback when bucket contains dot', (done) => {
+              const bytes = 1000000;
+              nockPart(1000000, 1, 1, bytes, 's3.dualstack.eu-west-1.amazonaws.com', undefined, '/bucket.com');
+              mockfs({
+                '/tmp': {
+                }
+              });
+              pipeline(
+                download({bucket:'bucket.com', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
+                fs.createWriteStream('/tmp/test'),
+                (err) => {
+                  if (err) {
+                    done(err);
+                  } else {
+                    assert.ok(nock.isDone());
+                    const {size} = fs.statSync('/tmp/test');
+                    assert.deepStrictEqual(size, bytes);
+                    done();
+                  }
+                }
+              );
+            });
+            it('dualstack with endpointHostname', (done) => {
+              const bytes = 1000000;
+              nockPart(1000000, 1, 1, bytes, 's3endpoint.com', undefined, '/bucket');
+              mockfs({
+                '/tmp': {
+                }
+              });
+              pipeline(
+                download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true, endpointHostname: 's3endpoint.com'}).readStream(),
+                fs.createWriteStream('/tmp/test'),
+                (err) => {
+                  if (err) {
+                    done(err);
+                  } else {
+                    assert.ok(nock.isDone());
+                    const {size} = fs.statSync('/tmp/test');
+                    assert.deepStrictEqual(size, bytes);
+                    done();
+                  }
+                }
+              );
+            });
+            it('invalid dualstack', () => {
+              assert.throws(() => download({bucket:'bucket', key: 'key'}, {concurrency: 4, dualstack: 'true'}), /invalid dualstack/);
             });
             it('region', (done) => {
               const bytes = 1000000;
