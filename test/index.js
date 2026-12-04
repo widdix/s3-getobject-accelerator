@@ -1,3 +1,5 @@
+const test = require('node:test');
+const {describe, before, after, beforeEach, afterEach} = test;
 const assert = require('assert');
 const {pipeline} = require('node:stream');
 const http = require('node:http');
@@ -9,6 +11,9 @@ const nock = require('nock');
 const AWS = require('aws-sdk');
 const {S3Client} = require('@aws-sdk/client-s3');
 const {clearCache, request, retryrequest, imds, download} = require('../index.js');
+
+// --test-timeout would also limit the whole test file on Node.js 20 and 22
+const it = (name, fn) => test.it(name, {timeout: 30000}, fn);
 
 function nockPart(partSize, partNumber, parts, bytes, hostname, optionalDelay, optionalPathPrefix) {
   console.log(`nockPart(${partSize}, ${partNumber}, ${parts}, ${bytes}, ${hostname}, ${optionalDelay}, ${optionalPathPrefix})`);
@@ -104,7 +109,7 @@ function nockImds() {
 
 describe('index', () => {
   describe('real ', () => {
-    it('dns cache', (done) => {
+    it('dns cache', (t, done) => {
       request(http, {
         hostname: 's3.eu-west-1.amazonaws.com',
         method: 'GET',
@@ -129,7 +134,7 @@ describe('index', () => {
         }
       });
     });
-    it('dns miss', (done) => {
+    it('dns miss', (t, done) => {
       request(http, {
         hostname: 's3.eu-west-x.amazonaws.com',
         method: 'GET',
@@ -186,7 +191,7 @@ describe('index', () => {
       dns.Resolver.prototype.resolve6 = resolve6;
       dns.setDefaultResultOrder(defaultResultOrder);
     });
-    it('all: both families, IPv6 first if order is verbatim', (done) => {
+    it('all: both families, IPv6 first if order is verbatim', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       dns.setDefaultResultOrder('verbatim');
@@ -197,7 +202,7 @@ describe('index', () => {
         done();
       });
     });
-    it('all: family 0', (done) => {
+    it('all: family 0', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       getLookup()('example.com', {all: true, family: 0, order: 'ipv6first'}, (err, addresses) => {
@@ -206,7 +211,7 @@ describe('index', () => {
         done();
       });
     });
-    it('all: order option ipv4first', (done) => {
+    it('all: order option ipv4first', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       dns.setDefaultResultOrder('ipv6first');
@@ -216,7 +221,7 @@ describe('index', () => {
         done();
       });
     });
-    it('all: default result order ipv4first', (done) => {
+    it('all: default result order ipv4first', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       dns.setDefaultResultOrder('ipv4first');
@@ -226,7 +231,7 @@ describe('index', () => {
         done();
       });
     });
-    it('all: default result order ipv6first', (done) => {
+    it('all: default result order ipv6first', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       dns.setDefaultResultOrder('ipv6first');
@@ -236,7 +241,7 @@ describe('index', () => {
         done();
       });
     });
-    it('not all: first address by order', (done) => {
+    it('not all: first address by order', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       getLookup()('example.com', {order: 'ipv4first'}, (err, address, family) => {
@@ -246,7 +251,7 @@ describe('index', () => {
         done();
       });
     });
-    it('without options', (done) => {
+    it('without options', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, 'ENODATA');
       getLookup()('example.com', (err, address, family) => {
@@ -256,7 +261,7 @@ describe('index', () => {
         done();
       });
     });
-    it('no AAAA records: IPv4 only', (done) => {
+    it('no AAAA records: IPv4 only', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, 'ENODATA');
       getLookup()('example.com', {all: true}, (err, addresses) => {
@@ -265,7 +270,7 @@ describe('index', () => {
         done();
       });
     });
-    it('no A records: IPv6 only', (done) => {
+    it('no A records: IPv6 only', (t, done) => {
       stub('resolve4', 4, 'ENOTFOUND');
       stub('resolve6', 6, ['2001:db8::1']);
       getLookup()('example.com', {all: true}, (err, addresses) => {
@@ -274,7 +279,7 @@ describe('index', () => {
         done();
       });
     });
-    it('no records at all', (done) => {
+    it('no records at all', (t, done) => {
       stub('resolve4', 4, 'ENOTFOUND');
       stub('resolve6', 6, 'ENOTFOUND');
       getLookup()('example.com', {all: true}, (err) => {
@@ -282,7 +287,7 @@ describe('index', () => {
         done();
       });
     });
-    it('one family fails with another error', (done) => {
+    it('one family fails with another error', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, 'ESERVFAIL');
       getLookup()('example.com', {all: true}, (err) => {
@@ -290,7 +295,7 @@ describe('index', () => {
         done();
       });
     });
-    it('family 4', (done) => {
+    it('family 4', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       getLookup()('example.com', {all: true, family: 4}, (err, addresses) => {
@@ -300,7 +305,7 @@ describe('index', () => {
         done();
       });
     });
-    it('family 6', (done) => {
+    it('family 6', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, ['2001:db8::1']);
       getLookup()('example.com', 6, (err, address, family) => {
@@ -311,7 +316,7 @@ describe('index', () => {
         done();
       });
     });
-    it('family 6 without AAAA records', (done) => {
+    it('family 6 without AAAA records', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, 'ENODATA');
       getLookup()('example.com', {all: true, family: 6}, (err) => {
@@ -319,13 +324,13 @@ describe('index', () => {
         done();
       });
     });
-    it('unsupported family', (done) => {
+    it('unsupported family', (t, done) => {
       getLookup()('example.com', {family: 5}, (err) => {
         assert.deepStrictEqual(err.message, 'unsupported family: 5');
         done();
       });
     });
-    it('rotates addresses per family and caches missing records', (done) => {
+    it('rotates addresses per family and caches missing records', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1', '192.0.2.2']);
       stub('resolve6', 6, ['2001:db8::1', '2001:db8::2']);
       const emitter = new EventEmitter();
@@ -349,7 +354,7 @@ describe('index', () => {
         });
       });
     });
-    it('does not query a family without records again', (done) => {
+    it('does not query a family without records again', (t, done) => {
       stub('resolve4', 4, ['192.0.2.1']);
       stub('resolve6', 6, 'ENODATA');
       const lookup = getLookup();
@@ -373,7 +378,7 @@ describe('index', () => {
     });
     afterEach(() => {
     });
-    it('with content-length = 0', (done) => {
+    it('with content-length = 0', (t, done) => {
       nock('http://localhost')
         .get('/test')
         .reply(200, '', {'Content-Type': 'application/text', 'Content-Length': '0'});
@@ -390,7 +395,7 @@ describe('index', () => {
         }
       });
     });
-    it('with content-length > 0', (done) => {
+    it('with content-length > 0', (t, done) => {
       nock('http://localhost')
         .get('/test')
         .reply(200, 'Hello world!', {'Content-Type': 'application/text', 'Content-Length': '12'});
@@ -407,7 +412,7 @@ describe('index', () => {
         }
       });
     });
-    //it('with content-length < than real response body', (done) => { // not testable in nock v14 anymore, triggers Parse Error: Expected HTTP/
+    //it('with content-length < than real response body', (t, done) => { // not testable in nock v14 anymore, triggers Parse Error: Expected HTTP/
     //  nock('http://localhost')
     //    .get('/test')
     //    .reply(200, 'Hello world!', {'Content-Type': 'application/text', 'Content-Length': '11'});
@@ -424,7 +429,7 @@ describe('index', () => {
     //    }
     //  });
     //});
-    it('without content-length', (done) => {
+    it('without content-length', (t, done) => {
       nock('http://localhost')
         .get('/test')
         .reply(200, 'Hello world!', {'Content-Type': 'application/text'});
@@ -441,7 +446,7 @@ describe('index', () => {
         }
       });
     });
-    it('without response body', (done) => {
+    it('without response body', (t, done) => {
       nock('http://localhost')
         .get('/test')
         .reply(204);
@@ -459,7 +464,7 @@ describe('index', () => {
       });
     });
     describe('timeout', () => {
-      it('request', (done) => {
+      it('request', (t, done) => {
         nock('http://localhost')
           .post('/api')
           .delay(200)
@@ -479,7 +484,7 @@ describe('index', () => {
           }
         });
       });
-      it('connection', (done) => {
+      it('connection', (t, done) => {
         nock('http://localhost')
           .post('/api')
           .delayConnection(200)
@@ -499,7 +504,7 @@ describe('index', () => {
           }
         });
       });
-      //it('read', (done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
+      //it('read', (t, done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
       //  nock('http://localhost')
       //    .get('/test')
       //    .delayBody(200)
@@ -518,7 +523,7 @@ describe('index', () => {
       //    }
       //  });
       //});
-      //it('data', (done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
+      //it('data', (t, done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
       //  nock('http://localhost')
       //    .get('/test')
       //    .delayBody(200)
@@ -551,7 +556,7 @@ describe('index', () => {
       nock.cleanAll();
       clearCache();
     });
-    it('body', (done) => {
+    it('body', (t, done) => {
       const responseBody = 'test';
       nock('http://localhost')
         .post('/api')
@@ -572,7 +577,7 @@ describe('index', () => {
         }
       });
     });
-    it('no body', (done) => {
+    it('no body', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .reply(204);
@@ -592,7 +597,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry recover', (done) => {
+    it('retry recover', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .times(2)
@@ -615,7 +620,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry fail', (done) => {
+    it('retry fail', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .times(3)
@@ -635,7 +640,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry honors Retry-After header', (done) => {
+    it('retry honors Retry-After header', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .reply(429, '', {'Retry-After': '1'})
@@ -658,7 +663,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry caps Retry-After header at maxRetryDelayInSeconds', (done) => {
+    it('retry caps Retry-After header at maxRetryDelayInSeconds', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .reply(429, '', {'Retry-After': '10'})
@@ -682,7 +687,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry ignores HTTP-date Retry-After header', (done) => {
+    it('retry ignores HTTP-date Retry-After header', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .reply(429, '', {'Retry-After': 'Wed, 08 Jul 2026 07:28:00 GMT'})
@@ -703,7 +708,7 @@ describe('index', () => {
         }
       });
     });
-    it('retry fail exposes statusCode, headers, and body', (done) => {
+    it('retry fail exposes statusCode, headers, and body', (t, done) => {
       nock('http://localhost')
         .post('/api')
         .times(3)
@@ -726,7 +731,7 @@ describe('index', () => {
       });
     });
     describe('timeout', () => {
-      it('connection', (done) => {
+      it('connection', (t, done) => {
         nock('http://localhost')
           .post('/api')
           .times(3)
@@ -747,7 +752,7 @@ describe('index', () => {
           }
         });
       });
-      //it('data', (done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
+      //it('data', (t, done) => { // not testable in nock v14 anymore, the delay is added to the response, not the response body
       //  nock('http://localhost')
       //    .post('/api')
       //    .times(3)
@@ -780,7 +785,7 @@ describe('index', () => {
       nock.cleanAll();
       clearCache();
     });
-    it('happy', (done) => {
+    it('happy', (t, done) => {
       const responseBodyToken = 'TOKEN';
       const responseBodyInstanceId = 'i-123456';
       nock('http://169.254.169.254', {
@@ -832,7 +837,7 @@ describe('index', () => {
         describe('without partSizeInMegabytes', () => {
           describe('one part', () => {
             describe('error', () => {
-              it('NoSuchBucket', (done) => {
+              it('NoSuchBucket', (t, done) => {
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
                     'x-amz-content-sha256': /.*/,
@@ -865,7 +870,7 @@ describe('index', () => {
                   }
                 );
               });
-              it('NoSuchKey', (done) => {
+              it('NoSuchKey', (t, done) => {
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
                     'x-amz-content-sha256': /.*/,
@@ -898,7 +903,7 @@ describe('index', () => {
                   }
                 );
               });
-              it('AccessDenied', (done) => {
+              it('AccessDenied', (t, done) => {
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
                     'x-amz-content-sha256': /.*/,
@@ -931,7 +936,7 @@ describe('index', () => {
                   }
                 );
               });
-              it('PermanentRedirect', (done) => {
+              it('PermanentRedirect', (t, done) => {
                 const bytes = 1000000;
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
@@ -966,7 +971,7 @@ describe('index', () => {
                   }
                 );
               });
-              it('PermanentRedirect with dualstack', (done) => {
+              it('PermanentRedirect with dualstack', (t, done) => {
                 const bytes = 1000000;
                 nock('https://bucket.s3.dualstack.eu-west-1.amazonaws.com', {
                   reqheaders: {
@@ -1001,7 +1006,7 @@ describe('index', () => {
                   }
                 );
               });
-              it('download error', (done) => {
+              it('download error', (t, done) => {
                 nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                   reqheaders: {
                     'x-amz-content-sha256': /.*/,
@@ -1035,7 +1040,7 @@ describe('index', () => {
                 );
               });
             });
-            it('empty file', (done) => {
+            it('empty file', (t, done) => {
               nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                 reqheaders: {
                   'x-amz-content-sha256': /.*/,
@@ -1071,7 +1076,7 @@ describe('index', () => {
                 }
               );
             });
-            it('happy', (done) => {
+            it('happy', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               mockfs({
@@ -1093,7 +1098,7 @@ describe('index', () => {
                 }
               );
             });
-            it('endpointHostname', (done) => {
+            it('endpointHostname', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3endpoint.com', undefined, '/bucket');
               mockfs({
@@ -1115,7 +1120,7 @@ describe('index', () => {
                 }
               );
             });
-            it('dualstack', (done) => {
+            it('dualstack', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.eu-west-1.amazonaws.com');
               mockfs({
@@ -1137,7 +1142,7 @@ describe('index', () => {
                 }
               );
             });
-            it('dualstack with region', (done) => {
+            it('dualstack with region', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.us-west-2.amazonaws.com');
               mockfs({
@@ -1159,7 +1164,7 @@ describe('index', () => {
                 }
               );
             });
-            it('dualstack path style fallback when bucket contains dot', (done) => {
+            it('dualstack path style fallback when bucket contains dot', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3.dualstack.eu-west-1.amazonaws.com', undefined, '/bucket.com');
               mockfs({
@@ -1181,7 +1186,7 @@ describe('index', () => {
                 }
               );
             });
-            it('dualstack with endpointHostname', (done) => {
+            it('dualstack with endpointHostname', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3endpoint.com', undefined, '/bucket');
               mockfs({
@@ -1206,7 +1211,7 @@ describe('index', () => {
             it('invalid dualstack', () => {
               assert.throws(() => download({bucket:'bucket', key: 'key'}, {concurrency: 4, dualstack: 'true'}), /invalid dualstack/);
             });
-            it('region', (done) => {
+            it('region', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.us-west-2.amazonaws.com');
               mockfs({
@@ -1228,7 +1233,7 @@ describe('index', () => {
                 }
               );
             });
-            it('path style fallback when bucket contains document', (done) => {
+            it('path style fallback when bucket contains document', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3.eu-west-1.amazonaws.com', undefined, '/bucket.com');
               mockfs({
@@ -1250,7 +1255,7 @@ describe('index', () => {
                 }
               );
             });
-            it('abort', (done) => {
+            it('abort', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
               mockfs({
@@ -1277,7 +1282,7 @@ describe('index', () => {
             });
           });
           describe('multiple parts', () => {
-            it('download error', (done) => {
+            it('download error', (t, done) => {
               const bytes = 17000000;
               nockPart(8000000, 1, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nock('https://bucket.s3.eu-west-1.amazonaws.com', {
@@ -1313,7 +1318,7 @@ describe('index', () => {
                 }
               );
             });
-            it('abort', (done) => {
+            it('abort', (t, done) => {
               const bytes = 17000000;
               nockPart(8000000, 1, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockPart(8000000, 2, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
@@ -1340,7 +1345,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts < concurrency', (done) => {
+            it('number of parts < concurrency', (t, done) => {
               const bytes = 17000000;
               nockPart(8000000, 1, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockPart(8000000, 2, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -1392,7 +1397,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts = concurrency', (done) => {
+            it('number of parts = concurrency', (t, done) => {
               const bytes = 33000000;
               nockPart(8000000, 1, 5, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockPart(8000000, 2, 5, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
@@ -1441,7 +1446,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts > concurrency', (done) => {
+            it('number of parts > concurrency', (t, done) => {
               const bytes = 41000000;
               nockPart(8000000, 1, 6, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockPart(8000000, 2, 6, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 500);
@@ -1495,7 +1500,7 @@ describe('index', () => {
         });
         describe('with partSizeInMegabytes', () => {
           describe('object size < part size', () => {
-            it('download error', (done) => {
+            it('download error', (t, done) => {
               nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                 reqheaders: {
                   range: 'bytes=0-7999999',
@@ -1528,7 +1533,7 @@ describe('index', () => {
                 }
               );
             });
-            it('empty file', (done) => {
+            it('empty file', (t, done) => {
               nock('https://bucket.s3.eu-west-1.amazonaws.com', {
                 reqheaders: {
                   range: 'bytes=0-7999999',
@@ -1563,7 +1568,7 @@ describe('index', () => {
                 }
               );
             });
-            it('happy', (done) => {
+            it('happy', (t, done) => {
               const bytes = 1000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               mockfs({
@@ -1585,7 +1590,7 @@ describe('index', () => {
                 }
               );
             });
-            it('abort', (done) => {
+            it('abort', (t, done) => {
               const bytes = 1000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
               mockfs({
@@ -1611,7 +1616,7 @@ describe('index', () => {
               );
             });
           });
-          it('object size = part size', (done) => {
+          it('object size = part size', (t, done) => {
             const bytes = 8000000;
             nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
             mockfs({
@@ -1634,7 +1639,7 @@ describe('index', () => {
             );
           });
           describe('object size > part size', () => {
-            it('last part size = part size', (done) => {
+            it('last part size = part size', (t, done) => {
               const bytes = 24000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -1658,7 +1663,7 @@ describe('index', () => {
                 }
               );
             });
-            it('download error', (done) => {
+            it('download error', (t, done) => {
               const bytes = 24000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nock('https://bucket.s3.eu-west-1.amazonaws.com', {
@@ -1694,7 +1699,7 @@ describe('index', () => {
                 }
               );
             });
-            it('last part size < part size', (done) => {
+            it('last part size < part size', (t, done) => {
               const bytes = 17000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -1718,7 +1723,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts < concurrency', (done) => {
+            it('number of parts < concurrency', (t, done) => {
               const bytes = 17000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
@@ -1770,7 +1775,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts = concurrency', (done) => {
+            it('number of parts = concurrency', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
@@ -1819,7 +1824,7 @@ describe('index', () => {
                 }
               );
             });
-            it('number of parts > concurrency', (done) => {
+            it('number of parts > concurrency', (t, done) => {
               const bytes = 41000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 500);
@@ -1873,7 +1878,7 @@ describe('index', () => {
         });
         describe('S3 retries', () => {
           describe('timeout', () => {
-            it('recover', (done) => {
+            it('recover', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -1918,7 +1923,7 @@ describe('index', () => {
                 }
               );
             });
-            it('too many retries', (done) => {
+            it('too many retries', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -1963,7 +1968,7 @@ describe('index', () => {
             });
           });
           describe('ECONNRESET', () => {
-            it('recover', (done) => {
+            it('recover', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -2004,7 +2009,7 @@ describe('index', () => {
                 }
               );
             });
-            it('too many retries', (done) => {
+            it('too many retries', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -2045,7 +2050,7 @@ describe('index', () => {
             });
           });
           describe('5XX', () => {
-            it('recover', (done) => {
+            it('recover', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -2086,7 +2091,7 @@ describe('index', () => {
                 }
               );
             });
-            it('too many retries', (done) => {
+            it('too many retries', (t, done) => {
               const bytes = 33000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
@@ -2130,7 +2135,7 @@ describe('index', () => {
         });
       });
       describe('file', () => {
-        it('happy', (done) => {
+        it('happy', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
           mockfs({
@@ -2148,7 +2153,7 @@ describe('index', () => {
             }
           });
         });
-        it('abort', (done) => {
+        it('abort', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
           mockfs({
@@ -2171,7 +2176,7 @@ describe('index', () => {
         });
       });
       describe('meta', () => {
-        it('happy', (done) => {
+        it('happy', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
           mockfs({
@@ -2197,7 +2202,7 @@ describe('index', () => {
             }
           });
         });
-        it('abort', (done) => {
+        it('abort', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
           mockfs({
@@ -2236,7 +2241,7 @@ describe('index', () => {
         clearCache();
       });
       describe('readStream', () => {
-        it('happy', (done) => {
+        it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
           mockfs({
@@ -2275,7 +2280,7 @@ describe('index', () => {
         clearCache();
       });
       describe('readStream', () => {
-        it('happy', (done) => {
+        it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
           mockfs({
@@ -2315,7 +2320,7 @@ describe('index', () => {
         clearCache();
       });
       describe('readStream', () => {
-        it('happy', (done) => {
+        it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
           mockfs({
