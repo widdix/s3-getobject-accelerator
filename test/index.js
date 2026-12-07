@@ -6,7 +6,8 @@ const http = require('node:http');
 const dns = require('node:dns');
 const {EventEmitter} = require('node:events');
 const fs = require('node:fs');
-const mockfs = require('mock-fs');
+const os = require('node:os');
+const path = require('node:path');
 const nock = require('nock');
 const AWS = require('aws-sdk');
 const {S3Client} = require('@aws-sdk/client-s3');
@@ -14,6 +15,16 @@ const {clearCache, request, retryrequest, imds, download} = require('../index.js
 
 // --test-timeout would also limit the whole test file on Node.js 20 and 22
 const it = (name, fn) => test.it(name, {timeout: 30000}, fn);
+
+let tmpDir;
+let tmpFile;
+function createTmpDir() {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 's3-getobject-accelerator-'));
+  tmpFile = path.join(tmpDir, 'test');
+}
+function removeTmpDir() {
+  fs.rmSync(tmpDir, {recursive: true, force: true});
+}
 
 function nockPart(partSize, partNumber, parts, bytes, hostname, optionalDelay, optionalPathPrefix) {
   console.log(`nockPart(${partSize}, ${partNumber}, ${parts}, ${bytes}, ${hostname}, ${optionalDelay}, ${optionalPathPrefix})`);
@@ -828,8 +839,9 @@ describe('index', () => {
         delete process.env.AWS_ACCESS_KEY_ID;
         delete process.env.AWS_SECRET_ACCESS_KEY;
       });
+      beforeEach(createTmpDir);
       afterEach(() => {
-        mockfs.restore();
+        removeTmpDir();
         nock.cleanAll();
         clearCache();
       });
@@ -851,13 +863,9 @@ describe('index', () => {
                     partNumber: '1'
                   })
                   .reply(404, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>bucketav-clean-files2</BucketName><RequestId>QRN2ST0SDNGGGMCD</RequestId><HostId>JiyCd7RRDjasxosfjcsggJiZm6ukcqJLb/wQ7n0K07BzKkJ8qhfIu/wfCNyroNCx/ET8TOjm0Rg=</HostId></Error>', {'x-amz-request-id': 'QRN2ST0SDNGGGMCD', 'x-amz-id-2': 'JiyCd7RRDjasxosfjcsggJiZm6ukcqJLb/wQ7n0K07BzKkJ8qhfIu/wfCNyroNCx/ET8TOjm0Rg=', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:06:23 GMT', 'Server': 'AmazonS3'});
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       assert.ok(nock.isDone());
@@ -884,13 +892,9 @@ describe('index', () => {
                     partNumber: '1'
                   })
                   .reply(404, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>2GB.bin</Key><RequestId>S5XB48D3GN8PFEHB</RequestId><HostId>Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=</HostId></Error>', {'x-amz-request-id': 'S5XB48D3GN8PFEHB', 'x-amz-id-2': 'Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:13:52 GMT', 'Server': 'AmazonS3'});
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       assert.ok(nock.isDone());
@@ -917,13 +921,9 @@ describe('index', () => {
                     partNumber: '1'
                   })
                   .reply(403, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>KJBCKTP2T7C9E4S4</RequestId><HostId>oQvFUmi5gAQc3cj/go4bUeYfuSy9uDgcStq8a21HeXGM1Wc9+PbeK/05zFbCTDSpQS3GLVs1cHh+T8SCG5cl6Q==</HostId></Error>', {'x-amz-request-id': 'KJBCKTP2T7C9E4S4', 'x-amz-id-2': 'oQvFUmi5gAQc3cj/go4bUeYfuSy9uDgcStq8a21HeXGM1Wc9+PbeK/05zFbCTDSpQS3GLVs1cHh+T8SCG5cl6Q==', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:14:57 GMT', 'Server': 'AmazonS3'});
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       assert.ok(nock.isDone());
@@ -952,19 +952,15 @@ describe('index', () => {
                   })
                   .reply(301, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>PermanentRedirect</Code><Message>The bucket you are attempting to access must be addressed using the specified endpoint. Please send all future requests to this endpoint.</Message><Endpoint>bucket.s3.eu-central-1.amazonaws.com</Endpoint><Bucket>bucket</Bucket><RequestId>S5XB48D3GN8PFEHB</RequestId><HostId>Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=</HostId></Error>', {'x-amz-request-id': 'S5XB48D3GN8PFEHB', 'x-amz-id-2': 'Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:13:52 GMT', 'Server': 'AmazonS3'});
                 nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-central-1.amazonaws.com');
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket: 'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       done(err);
                     } else {
                       assert.ok(nock.isDone());
-                      const {size} = fs.statSync('/tmp/test');
+                      const {size} = fs.statSync(tmpFile);
                       assert.deepStrictEqual(size, bytes);
                       done();
                     }
@@ -987,19 +983,15 @@ describe('index', () => {
                   })
                   .reply(301, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>PermanentRedirect</Code><Message>The bucket you are attempting to access must be addressed using the specified endpoint. Please send all future requests to this endpoint.</Message><Endpoint>bucket.s3.eu-central-1.amazonaws.com</Endpoint><Bucket>bucket</Bucket><RequestId>S5XB48D3GN8PFEHB</RequestId><HostId>Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=</HostId></Error>', {'x-amz-request-id': 'S5XB48D3GN8PFEHB', 'x-amz-id-2': 'Xse1YNlihaJ+G5oViGxs1m1ec4OnKJoIRxB45ha2yByUPEF38+Z/3bOfHPGCdMBFmFQxmgDXVfY=', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Date': 'Wed, 05 Apr 2023 07:13:52 GMT', 'Server': 'AmazonS3'});
                 nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.eu-central-1.amazonaws.com');
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket: 'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       done(err);
                     } else {
                       assert.ok(nock.isDone());
-                      const {size} = fs.statSync('/tmp/test');
+                      const {size} = fs.statSync(tmpFile);
                       assert.deepStrictEqual(size, bytes);
                       done();
                     }
@@ -1020,13 +1012,9 @@ describe('index', () => {
                     partNumber: '1'
                   })
                   .reply(403);
-                mockfs({
-                  '/tmp': {
-                  }
-                });
                 pipeline(
                   download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                  fs.createWriteStream('/tmp/test'),
+                  fs.createWriteStream(tmpFile),
                   (err) => {
                     if (err) {
                       assert.ok(nock.isDone());
@@ -1057,19 +1045,15 @@ describe('index', () => {
                   'Content-Length': '0',
                   'Content-Type': 'text/plain'
                 });
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, 0);
                     done();
                   }
@@ -1079,19 +1063,15 @@ describe('index', () => {
             it('happy', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1101,19 +1081,15 @@ describe('index', () => {
             it('endpointHostname', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3endpoint.com', undefined, '/bucket');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, endpointHostname: 's3endpoint.com'}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1123,19 +1099,15 @@ describe('index', () => {
             it('dualstack', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1145,19 +1117,15 @@ describe('index', () => {
             it('dualstack with region', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.dualstack.us-west-2.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true, region: 'us-west-2'}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1167,19 +1135,15 @@ describe('index', () => {
             it('dualstack path style fallback when bucket contains dot', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3.dualstack.eu-west-1.amazonaws.com', undefined, '/bucket.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket.com', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1189,19 +1153,15 @@ describe('index', () => {
             it('dualstack with endpointHostname', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3endpoint.com', undefined, '/bucket');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, dualstack: true, endpointHostname: 's3endpoint.com'}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1214,19 +1174,15 @@ describe('index', () => {
             it('region', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.us-west-2.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4, region: 'us-west-2'}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1236,19 +1192,15 @@ describe('index', () => {
             it('path style fallback when bucket contains document', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 's3.eu-west-1.amazonaws.com', undefined, '/bucket.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket: 'bucket.com', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1258,17 +1210,13 @@ describe('index', () => {
             it('abort', (t, done) => {
               const bytes = 1000000;
               nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
               setTimeout(() => {
                 d.abort();
               }, 100);
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1299,13 +1247,9 @@ describe('index', () => {
                 })
                 .reply(403);
               nockPart(1000000, 3, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1323,17 +1267,13 @@ describe('index', () => {
               nockPart(8000000, 1, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockPart(8000000, 2, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
               nockPart(1000000, 3, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 300);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
               setTimeout(() => {
                 d.abort(new Error('TEST'));
               }, 150);
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1350,10 +1290,6 @@ describe('index', () => {
               nockPart(8000000, 1, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockPart(8000000, 2, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockPart(1000000, 3, 3, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
               let length;
               let active = 0;
@@ -1378,14 +1314,14 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
                     assert.deepStrictEqual(length, bytes);
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 2);
@@ -1404,10 +1340,6 @@ describe('index', () => {
               nockPart(8000000, 3, 5, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 400);
               nockPart(8000000, 4, 5, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockPart(1000000, 5, 5, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 300);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
               let active = 0;
               let activeMax = 0;
@@ -1428,13 +1360,13 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 4);
@@ -1454,10 +1386,6 @@ describe('index', () => {
               nockPart(8000000, 4, 6, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
               nockPart(8000000, 5, 6, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 300);
               nockPart(1000000, 6, 6, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
               let active = 0;
               let activeMax = 0;
@@ -1478,13 +1406,13 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 4);
@@ -1514,13 +1442,9 @@ describe('index', () => {
                   versionId: 'version'
                 })
                 .reply(403);
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1549,19 +1473,15 @@ describe('index', () => {
                 .reply(416, '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>InvalidRange</Code><Message>The requested range is not satisfiable</Message><RangeRequested>bytes=0-7999999</RangeRequested><ActualObjectSize>0</ActualObjectSize><RequestId>X98GTEXW2R90YZ2Y</RequestId><HostId>n/pHIOHiOaojuuH5uQ2JGqASSO3cPPCqrb1fHBJAVEdRu/XDLCR1VMwcVCUSv4DwwfKMxSY9wBQ=</HostId></Error>', {
                   'Content-Type': 'application/xml'
                 });
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, 0);
                     done();
                   }
@@ -1571,19 +1491,15 @@ describe('index', () => {
             it('happy', (t, done) => {
               const bytes = 1000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1593,17 +1509,13 @@ describe('index', () => {
             it('abort', (t, done) => {
               const bytes = 1000000;
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               setTimeout(() => {
                 d.abort();
               }, 100);
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1619,19 +1531,15 @@ describe('index', () => {
           it('object size = part size', (t, done) => {
             const bytes = 8000000;
             nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-            mockfs({
-              '/tmp': {
-              }
-            });
             pipeline(
               download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-              fs.createWriteStream('/tmp/test'),
+              fs.createWriteStream(tmpFile),
               (err) => {
                 if (err) {
                   done(err);
                 } else {
                   assert.ok(nock.isDone());
-                  const {size} = fs.statSync('/tmp/test');
+                  const {size} = fs.statSync(tmpFile);
                   assert.deepStrictEqual(size, bytes);
                   done();
                 }
@@ -1644,19 +1552,15 @@ describe('index', () => {
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1680,13 +1584,9 @@ describe('index', () => {
                 })
                 .reply(403);
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1704,19 +1604,15 @@ describe('index', () => {
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(16000000, 16999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               pipeline(
                 download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1728,10 +1624,6 @@ describe('index', () => {
               nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(8000000, 15999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(16000000, 16999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               let length;
               let active = 0;
@@ -1756,14 +1648,14 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
                     assert.deepStrictEqual(length, bytes);
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 2);
@@ -1782,10 +1674,6 @@ describe('index', () => {
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 400);
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 300);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               let active = 0;
               let activeMax = 0;
@@ -1806,13 +1694,13 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 4);
@@ -1832,10 +1720,6 @@ describe('index', () => {
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
               nockRange(32000000, 39999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 300);
               nockRange(40000000, 40999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 100);
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               let active = 0;
               let activeMax = 0;
@@ -1856,13 +1740,13 @@ describe('index', () => {
               });
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     assert.deepStrictEqual(active, 0);
                     assert.deepStrictEqual(activeMax, 4);
@@ -1903,20 +1787,16 @@ describe('index', () => {
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4, connectionTimeoutInMilliseconds: 100});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -1947,14 +1827,10 @@ describe('index', () => {
                 });
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4, connectionTimeoutInMilliseconds: 100});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -1989,20 +1865,16 @@ describe('index', () => {
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -2029,14 +1901,10 @@ describe('index', () => {
                 .replyWithError(Object.assign(new Error('Connection reset by peer'), {code: 'ECONNRESET'}));
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -2071,20 +1939,16 @@ describe('index', () => {
               nockRange(16000000, 23999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     done(err);
                   } else {
                     assert.ok(nock.isDone());
-                    const {size} = fs.statSync('/tmp/test');
+                    const {size} = fs.statSync(tmpFile);
                     assert.deepStrictEqual(size, bytes);
                     done();
                   }
@@ -2111,14 +1975,10 @@ describe('index', () => {
                 .reply(500);
               nockRange(24000000, 31999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
               nockRange(32000000, 32999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-              mockfs({
-                '/tmp': {
-                }
-              });
               const d = download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4});
               pipeline(
                 d.readStream(),
-                fs.createWriteStream('/tmp/test'),
+                fs.createWriteStream(tmpFile),
                 (err) => {
                   if (err) {
                     assert.ok(nock.isDone());
@@ -2138,16 +1998,12 @@ describe('index', () => {
         it('happy', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-          mockfs({
-            '/tmp': {
-            }
-          });
-          download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).file('/tmp/test', (err) => {
+          download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4}).file(tmpFile, (err) => {
             if (err) {
               done(err);
             } else {
               assert.ok(nock.isDone());
-              const {size} = fs.statSync('/tmp/test');
+              const {size} = fs.statSync(tmpFile);
               assert.deepStrictEqual(size, bytes);
               done();
             }
@@ -2156,15 +2012,11 @@ describe('index', () => {
         it('abort', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
-          mockfs({
-            '/tmp': {
-            }
-          });
           const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
           setTimeout(() => {
             d.abort();
           }, 100);
-          d.file('/tmp/test', (err) => {
+          d.file(tmpFile, (err) => {
             if (err) {
               assert.ok(nock.isDone());
               assert.deepStrictEqual(err.message, 'aborted');
@@ -2179,22 +2031,18 @@ describe('index', () => {
         it('happy', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-          mockfs({
-            '/tmp': {
-            }
-          });
           const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
           d.meta((err, metadata) => {
             if (err) {
               done(err);
             } else {
               assert.deepStrictEqual({lengthInBytes: bytes}, metadata);
-              d.file('/tmp/test', (err) => {
+              d.file(tmpFile, (err) => {
                 if (err) {
                   done(err);
                 } else {
                   assert.ok(nock.isDone());
-                  const {size} = fs.statSync('/tmp/test');
+                  const {size} = fs.statSync(tmpFile);
                   assert.deepStrictEqual(size, bytes);
                   done();
                 }
@@ -2205,10 +2053,6 @@ describe('index', () => {
         it('abort', (t, done) => {
           const bytes = 1000000;
           nockPart(1000000, 1, 1, bytes, 'bucket.s3.eu-west-1.amazonaws.com', 200);
-          mockfs({
-            '/tmp': {
-            }
-          });
           const d = download({bucket:'bucket', key: 'key', version: 'version'}, {concurrency: 4});
           setTimeout(() => {
             d.abort(new Error('test'));
@@ -2235,8 +2079,9 @@ describe('index', () => {
       beforeEach(() => {
         nockImds();
       });
+      beforeEach(createTmpDir);
       afterEach(() => {
-        mockfs.restore();
+        removeTmpDir();
         nock.cleanAll();
         clearCache();
       });
@@ -2244,19 +2089,15 @@ describe('index', () => {
         it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-          mockfs({
-            '/tmp': {
-            }
-          });
           pipeline(
             download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
-            fs.createWriteStream('/tmp/test'),
+            fs.createWriteStream(tmpFile),
             (err) => {
               if (err) {
                 done(err);
               } else {
                 assert.ok(nock.isDone());
-                const {size} = fs.statSync('/tmp/test');
+                const {size} = fs.statSync(tmpFile);
                 assert.deepStrictEqual(size, bytes);
                 done();
               }
@@ -2274,8 +2115,9 @@ describe('index', () => {
         nock.enableNetConnect();
         delete process.env.AWS_REGION;
       });
+      beforeEach(createTmpDir);
       afterEach(() => {
-        mockfs.restore();
+        removeTmpDir();
         nock.cleanAll();
         clearCache();
       });
@@ -2283,20 +2125,16 @@ describe('index', () => {
         it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-          mockfs({
-            '/tmp': {
-            }
-          });
           const v2AwsSdkCredentials = new AWS.Credentials('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY');
           pipeline(
             download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4, v2AwsSdkCredentials}).readStream(),
-            fs.createWriteStream('/tmp/test'),
+            fs.createWriteStream(tmpFile),
             (err) => {
               if (err) {
                 done(err);
               } else {
                 assert.ok(nock.isDone());
-                const {size} = fs.statSync('/tmp/test');
+                const {size} = fs.statSync(tmpFile);
                 assert.deepStrictEqual(size, bytes);
                 done();
               }
@@ -2314,8 +2152,9 @@ describe('index', () => {
         nock.enableNetConnect();
         delete process.env.AWS_REGION;
       });
+      beforeEach(createTmpDir);
       afterEach(() => {
-        mockfs.restore();
+        removeTmpDir();
         nock.cleanAll();
         clearCache();
       });
@@ -2323,21 +2162,17 @@ describe('index', () => {
         it('happy', (t, done) => {
           const bytes = 8000000;
           nockRange(0, 7999999, bytes, 'bucket.s3.eu-west-1.amazonaws.com');
-          mockfs({
-            '/tmp': {
-            }
-          });
           const s3 = new S3Client({credentials: {accessKeyId: 'AWS_ACCESS_KEY_ID', secretAccessKey: 'AWS_SECRET_ACCESS_KEY'}});
           const v3AwsSdkCredentials = s3.config.credentials;
           pipeline(
             download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4, v3AwsSdkCredentials}).readStream(),
-            fs.createWriteStream('/tmp/test'),
+            fs.createWriteStream(tmpFile),
             (err) => {
               if (err) {
                 done(err);
               } else {
                 assert.ok(nock.isDone());
-                const {size} = fs.statSync('/tmp/test');
+                const {size} = fs.statSync(tmpFile);
                 assert.deepStrictEqual(size, bytes);
                 done();
               }

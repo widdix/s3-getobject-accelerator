@@ -4,7 +4,7 @@
   "description": "Get large objects from S3 by using parallel byte-range fetches/parts to improve performance.",
   "main": "index.js",
   "scripts": {
-    "test": "eslint && node --test --experimental-test-coverage test/*.js"
+    "test": "eslint && node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" test/*.js"
   },
   "repository": {
     "type": "git",
@@ -23,7 +23,6 @@
     "aws-sdk": "2.1693.0",
     "eslint": "9.39.5",
     "globals": "16.5.0",
-    "mock-fs": "5.5.0",
     "nock": "14.0.17"
   },
   "dependencies": {
@@ -32,6 +31,6 @@
     "xml2js": "0.6.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }
