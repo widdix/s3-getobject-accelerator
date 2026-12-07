@@ -13,7 +13,6 @@ module.exports = [...compat.extends('eslint:recommended'), {
     globals: {
       ...globals.commonjs,
       ...globals.node,
-      ...globals.mocha,
     },
 
     ecmaVersion: 2021,
