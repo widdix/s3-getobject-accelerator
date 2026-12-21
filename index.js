@@ -708,7 +708,7 @@ function escapeKey(string) { // source https://github.com/aws/aws-sdk-js/blob/64
 }
 
 function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptions, cb) {
-  const {Bucket, Key, VersionId, PartNumber, Range} = params;
+  const {Bucket, Key, VersionId, PartNumber, Range, IfMatch} = params;
   const {region, v2AwsSdkCredentials, endpointHostname, dualstack, agent, v3AwsSdkCredentials} = s3Options;
   const ac = new AbortController();
   const qs = {};
@@ -721,6 +721,9 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
   }
   if (Range !== undefined && Range !== null) {
     headers.Range = Range;
+  }
+  if (IfMatch !== undefined && IfMatch !== null) {
+    headers['If-Match'] = IfMatch;
   }
   getHostname(region, endpointHostname, dualstack, Bucket, (err, hostname) => {
     if (err) {
@@ -764,6 +767,9 @@ function getObject(params, s3Options, retryOptions, timeoutOptions, contextOptio
                 }
                 if ('content-range' in res.headers) {
                   data.ContentRange = res.headers['content-range'];
+                }
+                if ('etag' in res.headers) {
+                  data.ETag = res.headers.etag;
                 }
                 cb(null, data);
               } else {
@@ -885,6 +891,7 @@ exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, r
   const partsWaitingForWrite = {};
   const partsDownloading = {};
   let aborted = false;
+  let etag = null; // ETag of the first part: all other parts must belong to the same object
 
   function write(chunk, cb) {
     if (!stream.write(chunk)) {
@@ -950,6 +957,10 @@ exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, r
       const startByte = (partNo-1)*partSizeInBytes; // inclusive
       const endByte = Math.min(startByte+partSizeInBytes-1, bytesToDownload-1); // inclusive
       params.Range = `bytes=${startByte}-${endByte}`;
+    }
+    if (etag !== null) {
+      // Without If-Match, a part could be read from an object that was overwritten after the first part was downloaded: S3 responds with 412 (PreconditionFailed) instead.
+      params.IfMatch = etag;
     }
     const req = getObject(params, s3Options, retryOptions, timeoutOptions, {emitter, traceId: getTraceId(partNo)}, (err, data) => {
       delete partsDownloading[partNo];
@@ -1023,6 +1034,9 @@ exports.download = ({bucket, key, version}, {partSizeInMegabytes, concurrency, r
                 };
                 if ('PartsCount' in data) {
                   metadata.parts = data.PartsCount;
+                }
+                if ('ETag' in data) {
+                  etag = data.ETag;
                 }
                 resolve({metadata, body: data.Body});
               }

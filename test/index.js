@@ -1426,6 +1426,128 @@ describe('index', () => {
             });
           });
         });
+        describe('If-Match', () => {
+          // the first request returns the ETag of the object, all other requests must send it as If-Match
+          function nockObject(query, range, ifMatch, status, body, headers) {
+            const reqheaders = {
+              'x-amz-content-sha256': /.*/,
+              'x-amz-date': /.*/,
+              authorization: /.*/
+            };
+            const badheaders = [];
+            if (range !== undefined) {
+              reqheaders.range = range;
+            }
+            if (ifMatch !== undefined) {
+              reqheaders['if-match'] = ifMatch;
+            } else {
+              badheaders.push('if-match');
+            }
+            return nock('https://bucket.s3.eu-west-1.amazonaws.com', {reqheaders, badheaders})
+              .get('/key')
+              .query(query)
+              .reply(status, body, headers);
+          }
+          const preconditionFailed = '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message><Condition>If-Match</Condition><RequestId>QRN2ST0SDNGGGMCD</RequestId><HostId>JiyCd7RRDjasxosfjcsggJiZm6ukcqJLb/wQ7n0K07BzKkJ8qhfIu/wfCNyroNCx/ET8TOjm0Rg=</HostId></Error>';
+          it('ranges: sent with all requests but the first', (t, done) => {
+            const bytes = 17000000;
+            nockObject({}, 'bytes=0-7999999', undefined, 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 0-7999999/${bytes}`, ETag: '"etag1"'});
+            nockObject({}, 'bytes=8000000-15999999', '"etag1"', 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 8000000-15999999/${bytes}`, ETag: '"etag1"'});
+            nockObject({}, 'bytes=16000000-16999999', '"etag1"', 206, Buffer.alloc(1000000), {'Content-Length': '1000000', 'Content-Range': `bytes 16000000-16999999/${bytes}`, ETag: '"etag1"'});
+            pipeline(
+              download({bucket:'bucket', key: 'key'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
+              fs.createWriteStream(tmpFile),
+              (err) => {
+                if (err) {
+                  done(err);
+                } else {
+                  assert.ok(nock.isDone());
+                  const {size} = fs.statSync(tmpFile);
+                  assert.deepStrictEqual(size, bytes);
+                  done();
+                }
+              }
+            );
+          });
+          it('ranges: object overwritten during download', (t, done) => {
+            const bytes = 17000000;
+            nockObject({}, 'bytes=0-7999999', undefined, 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 0-7999999/${bytes}`, ETag: '"etag1"'});
+            nockObject({}, 'bytes=8000000-15999999', '"etag1"', 412, preconditionFailed, {'Content-Type': 'application/xml'});
+            nockObject({}, 'bytes=16000000-16999999', '"etag1"', 412, preconditionFailed, {'Content-Type': 'application/xml'});
+            pipeline(
+              download({bucket:'bucket', key: 'key'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
+              fs.createWriteStream(tmpFile),
+              (err) => {
+                if (err) {
+                  assert.ok(nock.isDone());
+                  assert.deepStrictEqual(err.statusCode, 412);
+                  assert.deepStrictEqual(err.code, 'PreconditionFailed');
+                  assert.deepStrictEqual(err.message, 'PreconditionFailed: At least one of the pre-conditions you specified did not hold');
+                  done();
+                } else {
+                  done(new Error('must error'));
+                }
+              }
+            );
+          });
+          it('parts: sent with all requests but the first', (t, done) => {
+            const bytes = 16000000;
+            nockObject({partNumber: '1'}, undefined, undefined, 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 0-7999999/${bytes}`, 'x-amz-mp-parts-count': '2', ETag: '"etag1-2"'});
+            nockObject({partNumber: '2'}, undefined, '"etag1-2"', 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 8000000-15999999/${bytes}`, 'x-amz-mp-parts-count': '2', ETag: '"etag1-2"'});
+            pipeline(
+              download({bucket:'bucket', key: 'key'}, {concurrency: 4}).readStream(),
+              fs.createWriteStream(tmpFile),
+              (err) => {
+                if (err) {
+                  done(err);
+                } else {
+                  assert.ok(nock.isDone());
+                  const {size} = fs.statSync(tmpFile);
+                  assert.deepStrictEqual(size, bytes);
+                  done();
+                }
+              }
+            );
+          });
+          it('version: sent with all requests but the first', (t, done) => {
+            const bytes = 9000000;
+            nockObject({versionId: 'version'}, 'bytes=0-7999999', undefined, 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 0-7999999/${bytes}`, ETag: '"etag1"'});
+            nockObject({versionId: 'version'}, 'bytes=8000000-8999999', '"etag1"', 206, Buffer.alloc(1000000), {'Content-Length': '1000000', 'Content-Range': `bytes 8000000-8999999/${bytes}`, ETag: '"etag1"'});
+            pipeline(
+              download({bucket:'bucket', key: 'key', version: 'version'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
+              fs.createWriteStream(tmpFile),
+              (err) => {
+                if (err) {
+                  done(err);
+                } else {
+                  assert.ok(nock.isDone());
+                  const {size} = fs.statSync(tmpFile);
+                  assert.deepStrictEqual(size, bytes);
+                  done();
+                }
+              }
+            );
+          });
+          it('not sent if the first response has no ETag', (t, done) => {
+            const bytes = 9000000;
+            nockObject({}, 'bytes=0-7999999', undefined, 206, Buffer.alloc(8000000), {'Content-Length': '8000000', 'Content-Range': `bytes 0-7999999/${bytes}`});
+            nockObject({}, 'bytes=8000000-8999999', undefined, 206, Buffer.alloc(1000000), {'Content-Length': '1000000', 'Content-Range': `bytes 8000000-8999999/${bytes}`});
+            pipeline(
+              download({bucket:'bucket', key: 'key'}, {partSizeInMegabytes: 8, concurrency: 4}).readStream(),
+              fs.createWriteStream(tmpFile),
+              (err) => {
+                if (err) {
+                  done(err);
+                } else {
+                  assert.ok(nock.isDone());
+                  const {size} = fs.statSync(tmpFile);
+                  assert.deepStrictEqual(size, bytes);
+                  done();
+                }
+              }
+            );
+          });
+        });
         describe('with partSizeInMegabytes', () => {
           describe('object size < part size', () => {
             it('download error', (t, done) => {
