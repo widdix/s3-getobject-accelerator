@@ -150,4 +150,5 @@ The hostname is resolved to an IPv4 and an IPv6 address (A and AAAA records). No
 ## Considerations
 
 * Typical sizes `partSizeInMegabytes` are 8 MB or 16 MB. If objects are uploaded using a multipart upload, it’s a good practice to download them in the same part sizes ( do not specify `partSizeInMegabytes`), or at least aligned to part boundaries, for best performance (see https://docs.aws.amazon.com/whitepapers/latest/s3-optimizing-performance-best-practices/use-byte-range-fetches.html).
+* An object can be overwritten while it is downloaded. All requests but the first are sent with the `If-Match` header and the ETag of the first response, so that all parts belong to the same object: if the object was overwritten, the download fails with the error `PreconditionFailed` (status code 412) and can be started again.
 * Keep in mind that you pay per GET request to Amazon S3. The smaller the parts, the more expensive a download is.
